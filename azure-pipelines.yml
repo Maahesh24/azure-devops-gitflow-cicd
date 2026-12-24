@@ -1,0 +1,85 @@
+# Azure DevOps Gitflow CI/CD - based on NextOps
+# feature/* -> PR CI | develop -> Dev | release/* -> QA | main -> Prod (approval on prod environment)
+trigger:
+  branches:
+    include:
+      - develop
+      - release/*
+      - main
+pr:
+  branches:
+    include:
+      - develop
+      - main
+
+variables:
+  imageName: nextops-app
+  imageTag: $(Build.BuildId)
+  # Set in pipeline UI / variable group - no secrets in YAML:
+  # dockerRegistryServiceConnection, azureSubscription, acrName
+
+stages:
+  - stage: Build
+    displayName: Build and test
+    jobs:
+      - job: Build
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - checkout: self
+          - script: echo "Install, lint and test the app here (e.g. npm ci && npm test)"
+            displayName: Test
+          - task: Docker@2
+            displayName: Build and push image
+            inputs:
+              containerRegistry: $(dockerRegistryServiceConnection)
+              repository: $(imageName)
+              command: buildAndPush
+              Dockerfile: Dockerfile
+              tags: $(imageTag)
+
+  - stage: DeployDev
+    displayName: Deploy to Dev
+    dependsOn: Build
+    condition: eq(variables['Build.SourceBranch'], 'refs/heads/develop')
+    jobs:
+      - deployment: Dev
+        environment: dev
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: echo "Deploy $(imageName):$(imageTag) to Dev"
+
+  - stage: DeployQA
+    displayName: Deploy to QA
+    dependsOn: Build
+    condition: startsWith(variables['Build.SourceBranch'], 'refs/heads/release/')
+    jobs:
+      - deployment: QA
+        environment: qa
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: echo "Deploy $(imageName):$(imageTag) to QA"
+
+  - stage: DeployProd
+    displayName: Deploy to Prod (approval required)
+    dependsOn: Build
+    condition: eq(variables['Build.SourceBranch'], 'refs/heads/main')
+    jobs:
+      - deployment: Prod
+        # Add Approvals check on the prod environment in Azure DevOps
+        environment: prod
+        pool:
+          vmImage: ubuntu-latest
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - script: echo "Deploy $(imageName):$(imageTag) to Prod after approval"
